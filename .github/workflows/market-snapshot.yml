@@ -1,7 +1,7 @@
 name: Radar mercado en segundo plano
 on:
   schedule:
-    - cron: '3/5 * * * *'
+    - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/market_snapshot.py
+      - run: python3 -m py_compile scripts/market_snapshot.py scripts/paper_bot.py
       - run: python3 scripts/paper_bot.py
       - run: |
           git config user.name "radar-market[bot]"
