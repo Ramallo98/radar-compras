@@ -57,11 +57,11 @@ def run():
         if not (v>0 and 0<=b<=v and o>0 and c>0 and all(map(math.isfinite,(v,b,o,c)))): raise ValueError("volumen inválido")
         valid=[x for x in snap["markets"] if x.get("end")==end and isinstance(x.get("change5"),(int,float)) and math.isfinite(x["change5"])]
         up=sum(x["change5"]>.001 for x in valid); down=sum(x["change5"]<-.001 for x in valid)
-        if len(valid)>=2 and up>=2 and up>len(valid)/2 and b/v>=.6 and c/o-1>.0005: signal="buy"
-        elif len(valid)>=2 and down>=2 and down>len(valid)/2 and b/v<=.4 and c/o-1<-.0005: signal="sell"
-        a["coverage"]=len(valid); a["binance_buy_ratio"]=b/v
+        if len(valid)>=2 and up>=2 and up>len(valid)/2 and b/v>=.55 and c/o-1>.0003: signal="buy"
+        elif len(valid)>=2 and down>=2 and down>len(valid)/2 and b/v<=.45 and c/o-1<-.0003: signal="sell"
+        a["coverage"]=len(valid); a["binance_buy_ratio"]=b/v; a["up"]=up; a["down"]=down
     except Exception as e:
-        errors.append("Señal: "+str(e)[:100]); a["coverage"]=0; a["binance_buy_ratio"]=None
+        errors.append("Señal: "+str(e)[:100]); a["coverage"]=0; a["binance_buy_ratio"]=None; a["up"]=0; a["down"]=0
     # Refresh the executable quote after network work; reject stale prices.
     if price is not None and time.time()-ts>30: price=None; errors.append("Precio caducado durante la consulta")
     now=int(time.time()); order=decision(a,price,signal,now,end) if price is not None else None
