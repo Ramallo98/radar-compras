@@ -57,8 +57,8 @@ def run():
         if not (v>0 and 0<=b<=v and o>0 and c>0 and all(map(math.isfinite,(v,b,o,c)))): raise ValueError("volumen inválido")
         valid=[x for x in snap["markets"] if x.get("end")==end and isinstance(x.get("change5"),(int,float)) and math.isfinite(x["change5"])]
         up=sum(x["change5"]>.001 for x in valid); down=sum(x["change5"]<-.001 for x in valid)
-        if len(valid)>=3 and up>=3 and up>len(valid)/2 and b/v>=.6 and c/o-1>.0005: signal="buy"
-        elif len(valid)>=3 and down>=3 and down>len(valid)/2 and b/v<=.4 and c/o-1<-.0005: signal="sell"
+        if len(valid)>=2 and up>=2 and up>len(valid)/2 and b/v>=.6 and c/o-1>.0005: signal="buy"
+        elif len(valid)>=2 and down>=2 and down>len(valid)/2 and b/v<=.4 and c/o-1<-.0005: signal="sell"
         a["coverage"]=len(valid); a["binance_buy_ratio"]=b/v
     except Exception as e:
         errors.append("Señal: "+str(e)[:100]); a["coverage"]=0; a["binance_buy_ratio"]=None
