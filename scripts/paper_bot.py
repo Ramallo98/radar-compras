@@ -104,7 +104,7 @@ def risk_update(a, now, quote):
     day=now//86400
     r=a.get("risk") or {}
     if r.get("day")!=day:
-        r={"day":day,"start_realized":a["realized"],"peak_return":None}
+        r={"day":day,"start_realized":a["realized"],"peak_return":r.get("peak_return")}
     r["daily_realized"]=a["realized"]-r["start_realized"]
     r["blocked"]=r["daily_realized"]<=-a["initial"]*.01
     if a["btc"]>0 and quote:
@@ -225,6 +225,7 @@ def run():
             a["liquidation_price"]=None
     reasons=[]
     if not config["enabled"]: reasons.append("Bot pausado")
+    risk_update(a,now,quote if not order else None)
     if a["risk"]["blocked"]: reasons.append("Límite diario de pérdidas: nuevas compras bloqueadas")
     a["risk"]["next_size"]=effective["size"]
     if price is None: reasons.append("Sin libro BTC/EUR válido de Revolut X")
