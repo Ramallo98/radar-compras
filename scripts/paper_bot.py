@@ -116,7 +116,7 @@ def execute(a, price, order, now, end, config=None):
         a.update(cash=a["cash"]+movement,btc=0.,basis=0.,realized=a["realized"]+profit,last_signal_end=max(end,a.get("last_signal_end",0)))
     a["fees"]+=fee
     if side=="buy":
-        a["learning_entry"]={"reason":reason,"coverage":a.get("coverage"),"flow":a.get("binance_buy_ratio"),"move1":a.get("move1")}
+        a["learning_entry"]={"reason":reason,"research":{k:{"selected":v.get("selected"),"trend":v.get("trend"),"score":v.get("score"),"end":v.get("end")} for k,v in (a.get("research") or {}).get("models",{}).items()},"coverage":a.get("coverage"),"flow":a.get("binance_buy_ratio"),"move1":a.get("move1")}
     else:
         entry=a.pop("learning_entry",None)
         stats=a.setdefault("learning_results",{})
@@ -124,6 +124,9 @@ def execute(a, price, order, now, end, config=None):
         group=stats.setdefault(key,{"closed":0,"wins":0,"net":0.,"gross_wins":0.,"gross_losses":0.})
         group["closed"]+=1; group["wins"]+=int(profit>0); group["net"]+=profit
         group["gross_wins"]+=max(0.,profit); group["gross_losses"]+=max(0.,-profit)
+        samples=a.setdefault("learning_samples",[])
+        samples.append({"entry":entry,"profit":profit,"exit_reason":reason,"closed":now})
+        a["learning_samples"]=samples[-100:]
     a["history"].append({"t":now,"side":side,"reason":reason,"btc":q,"price":p,"fee":fee,"cash":movement,"profit":profit})
 
 def run():
@@ -195,7 +198,8 @@ def run():
     if signal=="buy_recovery": signal="buy"
     a["strategy"]="dynamic-demo-v1"
     a.update(updated=now,price=price,signal=signal,config_applied=config,status=("Bot pausado: no ejecuta compras ni ventas" if not config["enabled"] else "Operación virtual registrada" if order else "Sin operación"),errors=errors,equity=a["cash"]+a["btc"]*price if price is not None else a["cash"] if a["btc"]==0 else None)
-    ai_update(a,int(time.time()))
+    from research_ai import update as research_update
+    research_update(a,int(time.time()))
     FILE.write_text(json.dumps(a,allow_nan=False,ensure_ascii=False),encoding="utf-8")
 
 if __name__=="__main__":
