@@ -238,6 +238,16 @@ def run():
             gate["spread_blocked"]=True
         else:
             order=("buy",order[1]+" + filtro IA")
+    # Explicit high-frequency DEMO exploration: one position, bounded size,
+    # fresh executable book only. Keep real execution disabled.
+    if config["enabled"] and quote and -2<=now-quote["ts"]<=30:
+        if a["btc"]>0 and not order and now-a.get("last_entry",0)>=180:
+            order=("sell","cierre de ensayo a 3 minutos")
+        elif a["btc"]==0 and not order and a["coverage"]>=2 and 0<=now-end<120 and end>a.get("last_signal_end",0) and now-a.get("last_entry",0)>=180 and effective["size"]>=1 and (quote["ask"]-quote["bid"])/quote["mid"]<=.001:
+            # Exploration is deliberately not represented as a validated AI recommendation.
+            order=("buy","ensayo exploratorio DEMO")
+            gate["exploration"]=True
+    a["practice_mode"]="active-demo"
     # Maker experiment uses a separate shadow order. No assumed fills in the main ledger.
     pending=a.get("maker_shadow")
     shadow=a.setdefault("maker_stats",{"placed":0,"crossed":0,"expired":0})
@@ -250,6 +260,8 @@ def run():
         a["maker_shadow"]={"limit":quote["bid"],"time":now,"size":effective["size"]}
         shadow["placed"]+=1
     if order:
+        if order[0]=="buy" and order[1]=="ensayo exploratorio DEMO":
+            effective={**effective,"size":min(effective["size"],25.)}
         execute(a,executable,order,now,end,effective)
         a["history"][-1]["venue"]="Revolut X EEA"
         if a["btc"]>0:
@@ -257,7 +269,8 @@ def run():
             a["liquidation_price"]=None
     reasons=[]
     if gate.get("spread_blocked"): reasons.append("Spread superior al 0,10 %: compra descartada")
-    if gate.get("candidate") and not gate["allowed"]: reasons.append("IA Bitcoin: compra bloqueada por falta de evidencia o probabilidad insuficiente")
+    if gate.get("exploration"): reasons.append("Ensayo DEMO de importe reducido, sin aprobación predictiva de IA")
+    elif gate.get("candidate") and not gate["allowed"]: reasons.append("IA Bitcoin: compra ordinaria bloqueada; exploración limitada habilitada")
     if not config["enabled"]: reasons.append("Bot pausado")
     risk_update(a,now,quote if not order else None)
     if a["risk"]["blocked"]: reasons.append("Aviso: pérdida diaria superior al 0,5 %")
