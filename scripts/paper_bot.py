@@ -253,17 +253,14 @@ def run():
             gate["spread_blocked"]=True
         else:
             order=("buy",order[1]+" + filtro IA")
-    # Explicit high-frequency DEMO exploration: one position, bounded size,
-    # fresh executable book only. Keep real execution disabled.
+    # No time-based liquidation or unconditional exploration in the main wallet.
+    # A validated short-horizon model can support an exit, with bearish confirmation.
     if config["enabled"] and quote and -2<=now-quote["ts"]<=30:
-        if a["btc"]>0 and not order and ((ready and short["prob"]<.35 and now-a.get("last_entry",0)>=60) or now-a.get("last_entry",0)>=180):
-            order=("sell","salida anticipada IA" if ready and short["prob"]<.35 else "cierre de ensayo a 3 minutos")
-        elif a["btc"]==0 and not order and a["coverage"]>=2 and 0<=now-end<120 and end>a.get("last_signal_end",0) and now-a.get("last_entry",0)>=180 and effective["size"]>=1 and (quote["ask"]-quote["bid"])/quote["mid"]<=.001:
-            # Exploration is deliberately not represented as a validated AI recommendation.
-            order=("buy","ensayo predictivo IA" if ready and short["prob"]>=.55 else "ensayo exploratorio DEMO")
-            gate["exploration"]=True
-            gate["online_score"]=short.get("prob")
-    a["practice_mode"]="active-demo"
+        if a["btc"]>0 and not order and ready and short["prob"]<.35 and signal=="sell" and a.get("bear_streak",0)>=2:
+            order=("sell","salida IA con presión bajista confirmada")
+    a["practice_mode"]="decision-demo"
+    gate["decision"]=order[0] if order else "hold" if a["btc"]>0 else "wait"
+    gate["decision_reason"]=order[1] if order else "Mantener posición hasta señal de salida o protección" if a["btc"]>0 else "Esperar oportunidad validada"
     # Maker experiment uses a separate shadow order. No assumed fills in the main ledger.
     pending=a.get("maker_shadow")
     shadow=a.setdefault("maker_stats",{"placed":0,"crossed":0,"expired":0})
@@ -276,8 +273,6 @@ def run():
         a["maker_shadow"]={"limit":quote["bid"],"time":now,"size":effective["size"]}
         shadow["placed"]+=1
     if order:
-        if order[0]=="buy" and order[1] in ("ensayo exploratorio DEMO","ensayo predictivo IA"):
-            effective={**effective,"size":min(effective["size"],25.)}
         execute(a,executable,order,now,end,effective)
         a["history"][-1]["venue"]="Revolut X EEA"
         if a["btc"]>0:
@@ -285,8 +280,7 @@ def run():
             a["liquidation_price"]=None
     reasons=[]
     if gate.get("spread_blocked"): reasons.append("Spread superior al 0,10 %: compra descartada")
-    if gate.get("exploration"): reasons.append("Ensayo DEMO de importe reducido, sin aprobación predictiva de IA")
-    elif gate.get("candidate") and not gate["allowed"]: reasons.append("IA Bitcoin: compra ordinaria bloqueada; exploración limitada habilitada")
+    if gate.get("candidate") and not gate["allowed"]: reasons.append("IA Bitcoin: esperando oportunidad validada; aprendizaje continúa sin operar")
     if not config["enabled"]: reasons.append("Bot pausado")
     risk_update(a,now,quote if not order else None)
     if a["risk"]["blocked"]: reasons.append("Aviso: pérdida diaria superior al 0,5 %")
