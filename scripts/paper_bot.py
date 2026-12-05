@@ -158,9 +158,11 @@ def run():
     a=json.loads(FILE.read_text()) if FILE.exists() else fresh()
     config=json.loads(Path("bot-config.json").read_text()) if Path("bot-config.json").exists() else {"enabled":True,"size":SIZE,"stop":STOP*100,"target":TARGET*100}
     now=int(time.time()); price=None; signal="wait"; end=0; errors=[]; previous_end=a.get("signal_end"); previous_streak=a.get("bear_streak",0)
+    a["global_flow"]=None
     # Signals from external venues; execution exclusively from Revolut X EEA book.
     try:
         snap=json.loads(Path("market-snapshot.json").read_text())
+        a["global_flow"]=snap.get("flow")
         rows=get("https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=65")
         now=int(time.time())
         expected=now//60*60
