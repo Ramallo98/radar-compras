@@ -64,6 +64,13 @@ def tick():
             account["market_context"]=context_update(account.get("market_context"),int(time.time()))
         except Exception:
             pass
+        try:
+            if str(scripts) not in sys.path: sys.path.insert(0,str(scripts))
+            from event_impact import update as impact_update
+            impact_update(account,int(time.time()))
+            account.pop("impact_error",None)
+        except Exception as e:
+            account["impact_error"]=type(e).__name__
         saved=persist(db.transaction(),old.get("version",0),account,market,minute,config)
     return jsonify(status="saved" if saved else "duplicate",minute=minute)
 
