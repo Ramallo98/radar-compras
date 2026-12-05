@@ -13,19 +13,22 @@ def get(url):
 def fresh():
     return {"initial":INITIAL,"cash":INITIAL,"btc":0.,"basis":0.,"realized":0.,"fees":0.,"history":[],"last_entry":0,"last_signal_end":0}
 
-def decision(a, price, signal, now, end):
+def decision(a, price, signal, now, end, config=None):
+    config = config or {"enabled":True,"size":SIZE,"stop":STOP*100,"target":TARGET*100}
+    if not config["enabled"]: return None
+    stop,target=config["stop"]/100,config["target"]/100
     if not math.isfinite(price) or price<=0: return None
     if a["btc"]>0:
         ret=a["btc"]*price*(1-SLIP)*(1-FEE)/a["basis"]-1
-        reason="límite de pérdida" if ret<=-STOP else "objetivo de beneficio" if ret>=TARGET else "señal bajista" if signal=="sell" else None
+        reason="límite de pérdida" if ret<=-stop else "objetivo de beneficio" if ret>=target else "señal bajista" if signal=="sell" else None
         return ("sell",reason) if reason else None
     if signal=="buy" and end>a.get("last_signal_end",0) and now-a.get("last_entry",0)>=300 and a["cash"]>=1: return ("buy","consenso de precio y flujo Binance")
     return None
 
-def execute(a, price, order, now, end):
+def execute(a, price, order, now, end, config=None):
     side, reason=order
     if side=="buy":
-        cost=min(SIZE,a["cash"]); p=price*(1+SLIP); gross=cost/(1+FEE); q=gross/p; fee=cost-gross
+        cost=min(config["size"] if config else SIZE,a["cash"]); p=price*(1+SLIP); gross=cost/(1+FEE); q=gross/p; fee=cost-gross
         a.update(cash=a["cash"]-cost,btc=q,basis=cost,last_entry=now,last_signal_end=end)
         profit=None; movement=-cost
     else:
@@ -36,6 +39,7 @@ def execute(a, price, order, now, end):
 
 def run():
     a=json.loads(FILE.read_text()) if FILE.exists() else fresh()
+    config=json.loads(Path("bot-config.json").read_text()) if Path("bot-config.json").exists() else {"enabled":True,"size":SIZE,"stop":STOP*100,"target":TARGET*100}
     now=int(time.time()); price=None; signal="wait"; end=0; errors=[]
     # Execution reference: recent Coinbase BTC/EUR trade, not a fictional price.
     try:
@@ -64,9 +68,9 @@ def run():
         errors.append("Señal: "+str(e)[:100]); a["coverage"]=0; a["binance_buy_ratio"]=None; a["up"]=0; a["down"]=0
     # Refresh the executable quote after network work; reject stale prices.
     if price is not None and time.time()-ts>30: price=None; errors.append("Precio caducado durante la consulta")
-    now=int(time.time()); order=decision(a,price,signal,now,end) if price is not None else None
-    if order: execute(a,price,order,now,end)
-    a.update(updated=now,price=price,signal=signal,status=("Operación virtual registrada" if order else "Sin operación"),errors=errors,equity=a["cash"]+a["btc"]*price if price is not None else a["cash"] if a["btc"]==0 else None)
+    now=int(time.time()); order=decision(a,price,signal,now,end,config) if price is not None else None
+    if order: execute(a,price,order,now,end,config)
+    a.update(updated=now,price=price,signal=signal,config_applied=config,status=("Bot pausado: no ejecuta compras ni ventas" if not config["enabled"] else "Operación virtual registrada" if order else "Sin operación"),errors=errors,equity=a["cash"]+a["btc"]*price if price is not None else a["cash"] if a["btc"]==0 else None)
     FILE.write_text(json.dumps(a,allow_nan=False,ensure_ascii=False),encoding="utf-8")
 
 if __name__=="__main__":
