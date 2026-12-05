@@ -2,7 +2,7 @@
 import json, math, time, urllib.request
 from pathlib import Path
 
-FEE, SLIP = .0009, .0005
+FEE, SLIP = 0., .0005
 INITIAL, SIZE, STOP, TARGET = 10000., 100., .02, .04
 FILE = Path("bot-demo.json")
 # Experimental dynamic DEMO thresholds.
@@ -154,7 +154,7 @@ def execute(a, price, order, now, end, config=None, maker=False):
         a.update(cash=a["cash"]+movement,btc=0.,basis=0.,realized=a["realized"]+profit,last_signal_end=max(end,a.get("last_signal_end",0)))
     a["fees"]+=fee
     if side=="buy":
-        a["learning_entry"]={"reason":reason,"research":{k:{"selected":v.get("selected"),"trend":v.get("trend"),"score":v.get("score"),"end":v.get("end")} for k,v in (a.get("research") or {}).get("models",{}).items()},"btc_ai":a.get("btc_ai"),"coverage":a.get("coverage"),"flow":a.get("binance_buy_ratio"),"move1":a.get("move1")}
+        a["learning_entry"]={"fee_mode":a.get("fee_mode"),"reason":reason,"research":{k:{"selected":v.get("selected"),"trend":v.get("trend"),"score":v.get("score"),"end":v.get("end")} for k,v in (a.get("research") or {}).get("models",{}).items()},"btc_ai":a.get("btc_ai"),"coverage":a.get("coverage"),"flow":a.get("binance_buy_ratio"),"move1":a.get("move1")}
     else:
         entry=a.pop("learning_entry",None)
         stats=a.setdefault("learning_results",{})
@@ -215,6 +215,7 @@ def run():
         quote=None; price=None; errors.append("Revolut X: "+str(e)[:100])
     a["execution_venue"]="Revolut X EEA"
     a["execution_fee"]=FEE
+    a["fee_mode"]="zero-commission-demo"
     a["execution_slippage"]=SLIP
     a["bid"]=quote["bid"] if quote else None
     a["ask"]=quote["ask"] if quote else None
