@@ -2,7 +2,7 @@
 Experimental DEMO filter only; no external AI or private credentials."""
 import math, time, json, urllib.request
 from research_ai import features,predict
-COST=.0038
+COST=.002
 def train(rows,now):
     rows=sorted({int(r[0]):r for r in rows if int(r[6])+1<=now*1000}.values(),key=lambda r:int(r[0]))
     c=[float(r[4]) for r in rows]; o=[float(r[1]) for r in rows]
@@ -24,9 +24,9 @@ def train(rows,now):
     scores=[(predict(w,x),y) for x,y in te]
     baseline=sum(y for _,y in te)/len(te)
     selected=[y for p,y in scores if p>=.55]
-    return {"weights":w,"trained":now,"samples":len(tr),"test":len(te),"test_positive":baseline,"brier":sum((p-y)**2 for p,y in scores)/len(te),"baseline_brier":sum((sum(y for _,y in tr)/len(tr)-y)**2 for _,y in te)/len(te),"selected":len(selected),"precision":sum(selected)/len(selected) if selected else None}
+    return {"cost":COST,"weights":w,"trained":now,"samples":len(tr),"test":len(te),"test_positive":baseline,"brier":sum((p-y)**2 for p,y in scores)/len(te),"baseline_brier":sum((sum(y for _,y in tr)/len(tr)-y)**2 for _,y in te)/len(te),"selected":len(selected),"precision":sum(selected)/len(selected) if selected else None}
 def score(model,minute_rows,end,now):
-    if not model or not 0<=now-model.get("trained",0)<172800:return None
+    if not model or model.get("cost")!=COST or not 0<=now-model.get("trained",0)<172800:return None
     t=end//300*300
     # Match training features using 13 contiguous closed 5-minute bar closes.
     if not all(t-i*60 in minute_rows for i in range(61)):return None
@@ -34,7 +34,8 @@ def score(model,minute_rows,end,now):
     return predict(model["weights"],features(c,12))
 def update_models(old,now):
     state=dict(old or {}); models=dict(state.get("models",{}))
-    if now-state.get("attempted",0)<21600:return state
+    if state.get("cost")==COST and now-state.get("attempted",0)<21600:return state
+    state["cost"]=COST
     assets=("ETH","SOL","XRP")
     asset=assets[state.get("next",0)%len(assets)]
     state.update(attempted=now,next=state.get("next",0)+1)
