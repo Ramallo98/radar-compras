@@ -93,6 +93,26 @@ def ai_update(a, now):
 def fresh():
     return {"initial":INITIAL,"cash":INITIAL,"btc":0.,"basis":0.,"realized":0.,"fees":0.,"history":[],"last_entry":0,"last_signal_end":0}
 
+def risk_budget(a, config, now):
+    # The configured amount is a ceiling, not a promise to deploy capital.
+    equity=a["cash"]+a.get("basis",0)
+    volatility=max(0.,a.get("volatility_1m") or 0.)
+    risk_stop=max(config["stop"]/100,volatility*4,.005)
+    return max(0.,min(config["size"],a["cash"],equity*.20,equity*.005/risk_stop))
+
+def risk_update(a, now, quote):
+    day=now//86400
+    r=a.get("risk") or {}
+    if r.get("day")!=day:
+        r={"day":day,"start_realized":a["realized"],"peak_return":None}
+    r["daily_realized"]=a["realized"]-r["start_realized"]
+    r["blocked"]=r["daily_realized"]<=-a["initial"]*.01
+    if a["btc"]>0 and quote:
+        ret=a["btc"]*quote["sell"]*(1-SLIP)*(1-FEE)/a["basis"]-1
+        r["peak_return"]=max(ret,r["peak_return"] if r.get("peak_return") is not None else ret)
+    elif a["btc"]==0: r["peak_return"]=None
+    a["risk"]=r
+
 def decision(a, price, signal, now, end, config=None):
     config = config or {"enabled":True,"size":SIZE,"stop":STOP*100,"target":TARGET*100}
     if not config["enabled"]: return None
@@ -100,19 +120,24 @@ def decision(a, price, signal, now, end, config=None):
     if not math.isfinite(price) or price<=0: return None
     if a["btc"]>0:
         ret=a["btc"]*price*(1-SLIP)*(1-FEE)/a["basis"]-1
-        reason="límite de pérdida" if ret<=-stop else "objetivo de beneficio" if ret>=target else "señal bajista" if signal=="sell" else None
+        peak=(a.get("risk") or {}).get("peak_return")
+        trailing=peak is not None and peak>=.008 and ret<=peak-max(.004,stop/2)
+        reason="límite de pérdida" if ret<=-stop else "objetivo de beneficio" if ret>=target else "protección dinámica del beneficio" if trailing else "señal bajista confirmada" if signal=="sell" and now-a.get("last_entry",0)>=600 and a.get("bear_streak",0)>=2 else None
         return ("sell",reason) if reason else None
+    if (a.get("risk") or {}).get("blocked") or risk_budget(a,config,now)<1: return None
     if signal in ("buy","buy_recovery") and end>a.get("last_signal_end",0) and now-a.get("last_entry",0)>=300 and a["cash"]>=1: return ("buy","recuperación tras caída" if signal=="buy_recovery" else "consenso de precio y flujo Binance")
     return None
 
-def execute(a, price, order, now, end, config=None):
+def execute(a, price, order, now, end, config=None, maker=False):
+    fee_rate=0. if maker else FEE
+    slip=0. if maker else SLIP
     side, reason=order
     if side=="buy":
-        cost=min(config["size"] if config else SIZE,a["cash"]); p=price*(1+SLIP); gross=cost/(1+FEE); q=gross/p; fee=cost-gross
+        cost=min(config["size"] if config else SIZE,a["cash"]); p=price*(1+slip); gross=cost/(1+fee_rate); q=gross/p; fee=cost-gross
         a.update(cash=a["cash"]-cost,btc=q,basis=cost,last_entry=now,last_signal_end=end)
         profit=None; movement=-cost
     else:
-        q=a["btc"]; p=price*(1-SLIP); gross=q*p; fee=gross*FEE; movement=gross-fee; profit=movement-a["basis"]
+        q=a["btc"]; p=price*(1-slip); gross=q*p; fee=gross*fee_rate; movement=gross-fee; profit=movement-a["basis"]
         a.update(cash=a["cash"]+movement,btc=0.,basis=0.,realized=a["realized"]+profit,last_signal_end=max(end,a.get("last_signal_end",0)))
     a["fees"]+=fee
     if side=="buy":
@@ -127,12 +152,12 @@ def execute(a, price, order, now, end, config=None):
         samples=a.setdefault("learning_samples",[])
         samples.append({"entry":entry,"profit":profit,"exit_reason":reason,"closed":now})
         a["learning_samples"]=samples[-100:]
-    a["history"].append({"t":now,"side":side,"reason":reason,"btc":q,"price":p,"fee":fee,"cash":movement,"profit":profit})
+    a["history"].append({"t":now,"side":side,"reason":reason,"btc":q,"price":p,"fee":fee,"cash":movement,"profit":profit,"execution":"maker-proxy" if maker else "taker","fee_rate":fee_rate})
 
 def run():
     a=json.loads(FILE.read_text()) if FILE.exists() else fresh()
     config=json.loads(Path("bot-config.json").read_text()) if Path("bot-config.json").exists() else {"enabled":True,"size":SIZE,"stop":STOP*100,"target":TARGET*100}
-    now=int(time.time()); price=None; signal="wait"; end=0; errors=[]
+    now=int(time.time()); price=None; signal="wait"; end=0; errors=[]; previous_end=a.get("signal_end"); previous_streak=a.get("bear_streak",0)
     # Signals from external venues; execution exclusively from Revolut X EEA book.
     try:
         snap=json.loads(Path("market-snapshot.json").read_text())
@@ -148,6 +173,9 @@ def run():
         _,end,row,valid=max(candidates,key=lambda x:(x[0],x[1]))
         v,b,o,c=map(float,(row[7],row[10],row[1],row[4]))
         if not (v>0 and 0<=b<=v and o>0 and c>0 and all(map(math.isfinite,(v,b,o,c)))): raise ValueError("volumen inválido")
+        closed=sorted((int(x[6]),float(x[4])) for x in rows if int(x[6])<end*1000)[-30:]
+        moves=[math.log(y[1]/x[1]) for x,y in zip(closed,closed[1:]) if x[1]>0 and y[1]>0]
+        a["volatility_1m"]=math.sqrt(sum(x*x for x in moves)/len(moves)) if moves else None
         dip_ok, dip_stats=recovery(rows,end,valid)
         a["recovery"]=dip_stats
         up=sum(x["change5"]>TREND for x in valid); down=sum(x["change5"]<-TREND for x in valid)
@@ -157,9 +185,13 @@ def run():
         a["coverage"]=len(valid); a["binance_buy_ratio"]=b/v; a["up"]=up; a["down"]=down; a["move1"]=c/o-1; a["signal_end"]=end
     except Exception as e:
         a["recovery"]=None; errors.append("Señal: "+str(e)[:100]); a["coverage"]=0; a["binance_buy_ratio"]=None; a["up"]=0; a["down"]=0; a["move1"]=None; a["signal_end"]=None
+    a["bear_streak"]=(previous_streak if end==previous_end else previous_streak+1 if previous_end and end==previous_end+60 else 1) if signal=="sell" else 0
+    now=int(time.time())
+    risk_update(a,now,None)
+    effective={**config,"size":risk_budget(a,config,now)}
     quote=None
     try:
-        quote=book_quote(a["btc"],min(config["size"],a["cash"]))
+        quote=book_quote(a["btc"],min(effective["size"],a["cash"]))
         if time.time()-quote["ts"]>30: raise ValueError("libro caducado")
         price=quote["mid"]
     except Exception as e:
@@ -171,17 +203,30 @@ def run():
     a["ask"]=quote["ask"] if quote else None
     a["liquidation_price"]=quote["sell"]*(1-SLIP) if quote else None
     now=int(time.time())
+    risk_update(a,now,quote)
     executable=quote["sell"] if quote and a["btc"]>0 else quote["buy"] if quote else None
     order=decision(a,executable,signal,now,end,config) if executable is not None else None
+    # Maker experiment uses a separate shadow order. No assumed fills in the main ledger.
+    pending=a.get("maker_shadow")
+    shadow=a.setdefault("maker_stats",{"placed":0,"crossed":0,"expired":0})
+    if pending:
+        if not config["enabled"] or now-pending["time"]>180 or signal not in ("buy","buy_recovery"):
+            shadow["expired"]+=1; a.pop("maker_shadow",None)
+        elif quote and quote["ts"]>pending["time"] and quote["ask"]<pending["limit"]:
+            shadow["crossed"]+=1; a.pop("maker_shadow",None)
+    if order and order[0]=="buy" and quote and not a.get("maker_shadow"):
+        a["maker_shadow"]={"limit":quote["bid"],"time":now,"size":effective["size"]}
+        shadow["placed"]+=1
     if order:
-        execute(a,executable,order,now,end,config)
+        execute(a,executable,order,now,end,effective)
         a["history"][-1]["venue"]="Revolut X EEA"
-        a["history"][-1]["fee_rate"]=FEE
         if a["btc"]>0:
             # No liquidation depth for new quantity until next snapshot.
             a["liquidation_price"]=None
     reasons=[]
     if not config["enabled"]: reasons.append("Bot pausado")
+    if a["risk"]["blocked"]: reasons.append("Límite diario de pérdidas: nuevas compras bloqueadas")
+    a["risk"]["next_size"]=effective["size"]
     if price is None: reasons.append("Sin libro BTC/EUR válido de Revolut X")
     if a["coverage"]<2: reasons.append("Menos de dos mercados sincronizados")
     if a["btc"]==0 and not order:
@@ -199,7 +244,8 @@ def run():
     a["strategy"]="dynamic-demo-v1"
     a.update(updated=now,price=price,signal=signal,config_applied=config,status=("Bot pausado: no ejecuta compras ni ventas" if not config["enabled"] else "Operación virtual registrada" if order else "Sin operación"),errors=errors,equity=a["cash"]+a["btc"]*price if price is not None else a["cash"] if a["btc"]==0 else None)
     from research_ai import update as research_update
-    research_update(a,int(time.time()))
+    # Research must not delay persistence of an executed trade beyond worker timeout.
+    if not order and time.time()-now<5: research_update(a,int(time.time()))
     FILE.write_text(json.dumps(a,allow_nan=False,ensure_ascii=False),encoding="utf-8")
 
 if __name__=="__main__":
