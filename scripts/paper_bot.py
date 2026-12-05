@@ -235,6 +235,12 @@ def run():
     except Exception:
         forecasts={}
     a["online_forecasts"]=forecasts
+    from online_ai import capitulation
+    try:
+        a["context_forecasts"]=online_update(a,quote,now,context=True)
+        a["capitulation"]=capitulation(a,now)
+    except Exception:
+        a["context_forecasts"]={}
     short=forecasts.get("3",{})
     ready=short.get("evaluated",0)>=30 and (short.get("accuracy") or 0)>(short.get("baseline") or 1)
     gate["online_ready"]=ready
