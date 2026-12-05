@@ -84,9 +84,30 @@ def etf():
     t,v=max(candidates)
     return {"usd":v*1e6,"session":t,"timestamp":int(time.time()),"source":"Farside Investors"}
 
+def liquidations():
+    # Short observation window, not a five-minute or global total.
+    import websocket
+    ws=websocket.create_connection("wss://stream.bybit.com/v5/public/linear",timeout=2)
+    start=time.monotonic(); events=[]; subscribed=False
+    try:
+        ws.send(json.dumps({"op":"subscribe","args":["allLiquidation.BTCUSDT"]}))
+        while time.monotonic()-start<3:
+            ws.settimeout(max(.05,3-(time.monotonic()-start)))
+            try:d=json.loads(ws.recv())
+            except websocket.WebSocketTimeoutException:break
+            if d.get("op")=="subscribe" and d.get("success"):subscribed=True
+            if d.get("topic")!="allLiquidation.BTCUSDT":continue
+            subscribed=True
+            for x in d.get("data",[]):
+                if x.get("s")!="BTCUSDT":continue
+                q,p=float(x["v"]),float(x["p"])
+                if math.isfinite(q*p) and q>0 and p>0:events.append(q*p)
+        if not subscribed:raise ValueError("subscription unconfirmed")
+        return {"usd":sum(events),"count":len(events),"seconds":round(time.monotonic()-start,1),"timestamp":int(time.time()),"source":"Bybit BTCUSDT sampled bankruptcy-price notional"}
+    finally:ws.close()
 def update(old,now):
     state=dict(old or {}); attempts=dict(state.get("attempts",{})); errors=dict(state.get("errors",{}))
-    tasks={"fear":(fear,3600),"funding":(funding,300),"interest":(interest,300),"news":(news,900),"macro":(macro,3600),"transfers":(transfers,300),"etf":(etf,21600)}
+    tasks={"fear":(fear,3600),"funding":(funding,300),"interest":(interest,300),"news":(news,900),"macro":(macro,3600),"transfers":(transfers,300),"etf":(etf,21600),"liquidations":(liquidations,300)}
     due={k:f for k,(f,interval) in tasks.items() if now-attempts.get(k,0)>=interval}
     if not due:return state
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
