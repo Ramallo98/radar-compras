@@ -258,7 +258,27 @@ def run():
     if config["enabled"] and quote and -2<=now-quote["ts"]<=30:
         if a["btc"]>0 and not order and ready and short["prob"]<.35 and signal=="sell" and a.get("bear_streak",0)>=2:
             order=("sell","salida IA con presión bajista confirmada")
-    a["practice_mode"]="decision-demo"
+    # Independent predictive DEMO entry, not a timed or unconditional trade.
+    # Experimental positions are small until prospective evidence improves.
+    choices=[]
+    for source,models in (("online",forecasts),("context",a.get("context_forecasts",{}))):
+        for horizon in ("5","15"):
+            f=models.get(horizon,{})
+            p=f.get("prob"); n=f.get("evaluated",0)
+            if isinstance(p,(int,float)) and math.isfinite(p) and n>=30 and p>=.60:
+                validated=(f.get("accuracy") or 0)>(f.get("baseline") or 1)
+                choices.append((validated,p,source,horizon,n))
+    candidate=max(choices,default=None)
+    gate["independent_candidate"]={"validated":candidate[0],"score":candidate[1],"source":candidate[2],"horizon":candidate[3],"evaluated":candidate[4]} if candidate else None
+    if not order and a["btc"]==0 and config["enabled"] and quote and -2<=now-quote["ts"]<=30 and a["coverage"]>=2 and 0<=now-end<120 and end>a.get("last_signal_end",0) and now-a.get("last_entry",0)>=300 and (quote["ask"]-quote["bid"])/quote["mid"]<=.001 and candidate:
+        validated,p,source,horizon,n=candidate
+        cap=effective["size"]*min(1.,max(.1,(p-.5)*4)) if validated else min(25.,effective["size"]*.25)
+        if cap>=1:
+            effective={**effective,"size":cap}
+            order=("buy",("autorización IA" if validated else "ensayo predictivo IA")+" "+source+" "+horizon+" min")
+            gate["authorized_by"]=source+" "+horizon+" min"
+            gate["experimental"]=not validated
+    a["practice_mode"]="autonomous-demo"
     gate["decision"]=order[0] if order else "hold" if a["btc"]>0 else "wait"
     gate["decision_reason"]=order[1] if order else "Mantener posición hasta señal de salida o protección" if a["btc"]>0 else "Esperar oportunidad validada"
     # Maker experiment uses a separate shadow order. No assumed fills in the main ledger.
@@ -280,7 +300,7 @@ def run():
             a["liquidation_price"]=None
     reasons=[]
     if gate.get("spread_blocked"): reasons.append("Spread superior al 0,10 %: compra descartada")
-    if gate.get("candidate") and not gate["allowed"]: reasons.append("IA Bitcoin: esperando oportunidad validada; aprendizaje continúa sin operar")
+    if gate.get("candidate") and not gate["allowed"] and not order: reasons.append("Filtro histórico no autoriza; modelo independiente evalúa oportunidades")
     if not config["enabled"]: reasons.append("Bot pausado")
     risk_update(a,now,quote if not order else None)
     if a["risk"]["blocked"]: reasons.append("Aviso: pérdida diaria superior al 0,5 %")
