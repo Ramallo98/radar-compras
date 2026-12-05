@@ -30,22 +30,25 @@ class Tests(unittest.TestCase):
         a["realized"]=-101
         bot.risk_update(a,660,None)
         self.assertTrue(a["risk"]["blocked"])
-        self.assertIsNone(bot.decision(a,100,"buy",660,660,CFG))
+        self.assertTrue(a["risk"]["loss_warning"])
+        self.assertAlmostEqual(bot.risk_budget(a,CFG,660),25)
     def test_loss_guard_preserves_exit(self):
         a=bot.fresh()
         a["realized"]=-201
         bot.risk_update(a,600,None)
         self.assertTrue(a["risk"]["capital_blocked"])
-        self.assertIsNone(bot.decision(a,100,"buy",600,600,CFG))
+        self.assertTrue(a["risk"]["loss_warning"])
+        self.assertIsNotNone(bot.decision(a,100,"buy",600,600,CFG))
         bot.execute(a,100,("buy","fixture"),600,600,CFG)
         self.assertEqual(bot.decision(a,95,"wait",660,660,CFG)[0],"sell")
     def test_three_loss_cooldown(self):
         a=bot.fresh()
         a["learning_samples"]=[{"profit":-1,"closed":t} for t in (100,200,300)]
         bot.risk_update(a,600,None)
-        self.assertTrue(a["risk"]["entry_blocked"])
-        bot.risk_update(a,22000,None)
+        self.assertTrue(a["risk"]["loss_warning"])
         self.assertFalse(a["risk"]["entry_blocked"])
+        bot.risk_update(a,22000,None)
+        self.assertFalse(a["risk"]["loss_warning"])
     def test_depth(self):
         self.assertAlmostEqual(lab.average([(100,1),(102,1)],2),101)
         self.assertIsNone(lab.average([(100,1)],2))
