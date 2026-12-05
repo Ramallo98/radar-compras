@@ -253,6 +253,11 @@ def run():
     from research_ai import update as research_update
     # Research must not delay persistence of an executed trade beyond worker timeout.
     if not order and time.time()-now<5: research_update(a,int(time.time()))
+    from forward_audit import update as audit_update
+    try:
+        audit_update(a,quote,int(time.time()))
+    except Exception as e:
+        a["audit_error"]=str(e)[:120]
     FILE.write_text(json.dumps(a,allow_nan=False,ensure_ascii=False),encoding="utf-8")
 
 if __name__=="__main__":
