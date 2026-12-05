@@ -15,9 +15,14 @@ def features(a,q):
     combined=(flow[0]-flow[1])/sum(flow) if f.get("end")==a.get("signal_end") and all(isinstance(v,(int,float)) and math.isfinite(v) and v>=0 for v in flow) and sum(flow)>0 else 0.
     return [1.,clip((ratio-.5)*4),clip(move*200),clip(vol*100),clip((b-s)/(b+s)),clip(combined),clip((a.get("up",0)-a.get("down",0))/max(1,a.get("coverage",0))),clip((q["ask"]-q["bid"])/q["mid"]*100)]
 def update(a,q,now,context=False):
-    state=a.setdefault("context_ai" if context else "online_ai",{})
+    key="context_ai" if context else "online_ai"
+    if a.get(key) and a.get(key+"_fee_mode")!="zero":
+        a[key+"_previous_fee_summary"]={h:{k:v for k,v in m.items() if k not in ("pending","w")} for h,m in a[key].items()}
+        a[key]={}
+    a[key+"_fee_mode"]="zero"
+    state=a.setdefault(key,{})
     if not q or not -2<=now-q["ts"]<=30:return {}
-    buy=q["ask"]*1.0005*1.0009;sell=q["bid"]*.9995*.9991
+    buy=q["ask"]*1.0005;sell=q["bid"]*.9995
     x=features(a,q) if a.get("coverage",0)>=2 and 0<=now-(a.get("signal_end") or 0)<120 else None
     if context and x is not None: x=x+context_features(a,now)
     forecasts={}
