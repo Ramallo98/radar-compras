@@ -9,14 +9,14 @@ sources={
 FLOW_PAIRS=("BTCUSDT","BTCUSDC","BTCEUR","BTCFDUSD")
 def flow_read(symbol):
  try:
-  url="https://data-api.binance.vision/api/v3/klines?interval=1m&limit=5&symbol="+symbol
+  url="https://data-api.binance.vision/api/v3/klines?interval=1m&limit="+("70" if symbol=="BTCEUR" else "5")+"&symbol="+symbol
   with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"RadarMarket/1.0"}),timeout=7) as res: rows=json.load(res)
   out=[]
   for x in rows:
    end=(int(x[6])+1)//1000
    total,buy,count=float(x[5]),float(x[9]),int(x[8])
    if end<=time.time() and end%60==0 and math.isfinite(total) and math.isfinite(buy) and 0<=buy<=total and count>=0:
-    out.append({"name":"Binance","pair":symbol,"end":end,"btc":total,"buy_btc":buy,"sell_btc":total-buy,"trades":count})
+    out.append({"name":"Binance","pair":symbol,"end":end,"btc":total,"buy_btc":buy,"sell_btc":total-buy,"trades":count,"close":float(x[4])})
   return out
  except Exception: return []
 
@@ -72,9 +72,10 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=13) as pool:
  now=int(time.time())
  ends=[now//60*60,now//60*60-60]
  end=max(ends,key=lambda t:(sum(x["end"]==t for x in flows),t))
+ btc_ai_rows={str(x["end"]):x["close"] for x in flows if x["name"]=="Binance" and x["pair"]=="BTCEUR" and math.isfinite(x.get("close",0)) and x["close"]>0}
  selected=[x for x in flows if x["end"]==end]
  counts=[x for x in selected if x["trades"] is not None]
  directional=[x for x in selected if x["buy_btc"] is not None]
  flow={"end":end,"pairs":selected,"expected":len(FLOW_PAIRS)+len(EXTRA)+len(sources)-1,"trades":sum(x["trades"] for x in counts) if counts else None,"count_pairs":len(counts),"direction_pairs":len(directional),"btc":sum(x["btc"] for x in selected) if selected else None,"buy_btc":sum(x["buy_btc"] for x in directional) if directional else None,"sell_btc":sum(x["sell_btc"] for x in directional) if directional else None,"scope":"Selected BTC spot pairs only"}
 p=Path("market-snapshot.json")
-p.write_text(json.dumps({"collected":int(time.time()),"markets":markets,"flow":flow},allow_nan=False),encoding="utf-8")
+p.write_text(json.dumps({"collected":int(time.time()),"markets":markets,"flow":flow,"btc_ai_rows":btc_ai_rows},allow_nan=False),encoding="utf-8")
