@@ -141,7 +141,7 @@ def execute(a, price, order, now, end, config=None, maker=False):
         a.update(cash=a["cash"]+movement,btc=0.,basis=0.,realized=a["realized"]+profit,last_signal_end=max(end,a.get("last_signal_end",0)))
     a["fees"]+=fee
     if side=="buy":
-        a["learning_entry"]={"reason":reason,"research":{k:{"selected":v.get("selected"),"trend":v.get("trend"),"score":v.get("score"),"end":v.get("end")} for k,v in (a.get("research") or {}).get("models",{}).items()},"coverage":a.get("coverage"),"flow":a.get("binance_buy_ratio"),"move1":a.get("move1")}
+        a["learning_entry"]={"reason":reason,"research":{k:{"selected":v.get("selected"),"trend":v.get("trend"),"score":v.get("score"),"end":v.get("end")} for k,v in (a.get("research") or {}).get("models",{}).items()},"btc_ai":a.get("btc_ai"),"coverage":a.get("coverage"),"flow":a.get("binance_buy_ratio"),"move1":a.get("move1")}
     else:
         entry=a.pop("learning_entry",None)
         stats=a.setdefault("learning_results",{})
@@ -159,10 +159,12 @@ def run():
     config=json.loads(Path("bot-config.json").read_text()) if Path("bot-config.json").exists() else {"enabled":True,"size":SIZE,"stop":STOP*100,"target":TARGET*100}
     now=int(time.time()); price=None; signal="wait"; end=0; errors=[]; previous_end=a.get("signal_end"); previous_streak=a.get("bear_streak",0)
     a["global_flow"]=None
+    btc_ai_rows={}
     # Signals from external venues; execution exclusively from Revolut X EEA book.
     try:
         snap=json.loads(Path("market-snapshot.json").read_text())
         a["global_flow"]=snap.get("flow")
+        btc_ai_rows={int(t):(p,) for t,p in snap.get("btc_ai_rows",{}).items()}
         rows=get("https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=65")
         now=int(time.time())
         expected=now//60*60
@@ -208,6 +210,18 @@ def run():
     risk_update(a,now,quote)
     executable=quote["sell"] if quote and a["btc"]>0 else quote["buy"] if quote else None
     order=decision(a,executable,signal,now,end,config) if executable is not None else None
+    from active_ai import bitcoin_gate
+    try:
+        gate=bitcoin_gate(a.get("btc_model_state"),btc_ai_rows,end,now)
+    except Exception:
+        gate={"allowed":False,"score":None,"status":"waiting_model_or_data"}
+    a["btc_ai"]=gate
+    if order and order[0]=="buy":
+        gate["candidate"]=True
+        if not gate["allowed"]:
+            order=None
+        else:
+            order=("buy",order[1]+" + filtro IA")
     # Maker experiment uses a separate shadow order. No assumed fills in the main ledger.
     pending=a.get("maker_shadow")
     shadow=a.setdefault("maker_stats",{"placed":0,"crossed":0,"expired":0})
@@ -226,6 +240,7 @@ def run():
             # No liquidation depth for new quantity until next snapshot.
             a["liquidation_price"]=None
     reasons=[]
+    if gate.get("candidate") and not gate["allowed"]: reasons.append("IA Bitcoin: compra bloqueada por falta de evidencia o probabilidad insuficiente")
     if not config["enabled"]: reasons.append("Bot pausado")
     risk_update(a,now,quote if not order else None)
     if a["risk"]["blocked"]: reasons.append("Límite diario de pérdidas: nuevas compras bloqueadas")
