@@ -32,9 +32,61 @@ def news():
         if not any(w in title.lower() for w in ("bitcoin","btc","fed","etf","inflation","crypto","liquidat")):continue
         items.append({"title":title[:240],"url":link[:500],"timestamp":t})
     return {"items":items[:8],"source":"Cointelegraph","timestamp":int(time.time())}
+
+def macro():
+    root=ET.fromstring(get("https://www.federalreserve.gov/feeds/press_monetary.xml"))
+    items=[]
+    for x in root.findall(".//item")[:8]:
+        title=x.findtext("title") or ""; link=x.findtext("link") or ""
+        if not title or not link.startswith("https://www.federalreserve.gov/"):continue
+        try:t=int(parsedate_to_datetime(x.findtext("pubDate")).timestamp())
+        except Exception:continue
+        items.append({"title":title[:240],"url":link[:500],"timestamp":t})
+    return {"items":items,"timestamp":int(time.time()),"source":"Federal Reserve"}
+def transfers():
+    rows=json.loads(get("https://mempool.space/api/mempool/recent"))
+    if not isinstance(rows,list):raise ValueError()
+    large=[{"txid":x["txid"],"btc":int(x["value"])/1e8} for x in rows if int(x["value"])>=100*1e8 and len(x["txid"])==64]
+    return {"items":large[:10],"sample":len(rows),"timestamp":int(time.time()),"source":"mempool.space","threshold":100}
+def etf():
+    # Public HTML, accept only complete numeric fund rows reconciling with total.
+    from html.parser import HTMLParser
+    from datetime import datetime,timezone
+    class Table(HTMLParser):
+        def __init__(self):super().__init__();self.rows=[];self.row=None;self.cell=None
+        def handle_starttag(self,tag,attrs):
+            if tag=="tr":self.row=[]
+            elif tag in ("td","th") and self.row is not None:self.cell=[]
+        def handle_data(self,d):
+            if self.cell is not None:self.cell.append(d)
+        def handle_endtag(self,tag):
+            if tag in ("td","th") and self.cell is not None:self.row.append("".join(self.cell).strip());self.cell=None
+            elif tag=="tr" and self.row is not None:self.rows.append(self.row);self.row=None
+    p=Table();p.feed(get("https://farside.co.uk/bitcoin-etf-flow-all-data/").decode("utf-8","replace"))
+    candidates=[]
+    for row in p.rows:
+        if len(row)<10:continue
+        try:
+            t=None
+            for fmt in ("%d %b %Y","%d %b %y","%d %B %Y"):
+                try:t=int(datetime.strptime(row[0],fmt).replace(tzinfo=timezone.utc).timestamp());break
+                except ValueError:pass
+            if t is None or not 0<=time.time()-t<7*86400:continue
+            def number(x):
+                x=x.replace(",","").strip()
+                if x.startswith("(") and x.endswith(")"):x="-"+x[1:-1]
+                return float(x)
+            vals=[number(x) for x in row[1:]]
+            if all(math.isfinite(x) for x in vals) and abs(sum(vals[:-1])-vals[-1])<=max(1.,len(vals)*.1):
+                candidates.append((t,vals[-1]))
+        except (ValueError,TypeError):continue
+    if not candidates:raise ValueError()
+    t,v=max(candidates)
+    return {"usd":v*1e6,"session":t,"timestamp":int(time.time()),"source":"Farside Investors"}
+
 def update(old,now):
     state=dict(old or {}); attempts=dict(state.get("attempts",{})); errors=dict(state.get("errors",{}))
-    tasks={"fear":(fear,3600),"funding":(funding,300),"interest":(interest,300),"news":(news,900)}
+    tasks={"fear":(fear,3600),"funding":(funding,300),"interest":(interest,300),"news":(news,900),"macro":(macro,3600),"transfers":(transfers,300),"etf":(etf,21600)}
     due={k:f for k,(f,interval) in tasks.items() if now-attempts.get(k,0)>=interval}
     if not due:return state
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
