@@ -47,6 +47,49 @@ def book_quote(btc, budget):
     buy=average(asks,budget/(1+FEE),True) if btc<=0 else ask
     return {"bid":bid,"ask":ask,"mid":(bid+ask)/2,"buy":buy,"sell":sell,"ts":ts}
 
+# Shadow research only: never authorizes or blocks orders.
+def ai_features(closes, i):
+    return [max(-5.,min(5.,(closes[i]/closes[i-k]-1)*100)) for k in (1,3,12)] + [max(-5.,min(0.,(closes[i]/max(closes[i-12:i+1])-1)*100))]
+
+def ai_predict(w, x):
+    z=max(-30.,min(30.,w[0]+sum(a*b for a,b in zip(w[1:],x))))
+    return 1/(1+math.exp(-z))
+
+def ai_train(rows, now):
+    # Five-minute BTC/EUR proxy, closed candles, no overlapping train/test targets.
+    candles=sorted((int(x[6])+1,float(x[4]),float(x[1])) for x in rows if int(x[6])+1<=now*1000)
+    if len(candles)<500 or any(not math.isfinite(p) or p<=0 or not math.isfinite(o) or o<=0 for _,p,o in candles): raise ValueError("histórico insuficiente")
+    if any(b[0]-a[0]!=300000 for a,b in zip(candles,candles[1:])): raise ValueError("histórico discontinuo")
+    c=[x[1] for x in candles]; horizon=12; split=int(len(c)*.7)
+    # Enter at next candle open; exit at close after one hour. Conservative extra spread proxy 0.10% round trip.
+    factor=(1-SLIP)*(1-FEE)/((1+SLIP)*(1+FEE))*.999
+    def sample(i):
+        ret=c[i+horizon]/candles[i+1][2]*factor-1
+        return ai_features(c,i),float(ret>0),ret
+    train=[sample(i) for i in range(12,split-horizon)]
+    w=[0.]*5
+    for _ in range(35):
+        grad=[0.]*5
+        for x,y,_ in train:
+            e=ai_predict(w,x)-y
+            for j,v in enumerate([1.]+x): grad[j]+=e*v
+        for j in range(5): w[j]-=.15*(grad[j]/len(train)+(.01*w[j] if j else 0))
+    test=[sample(i) for i in range(split,len(c)-horizon,horizon)]
+    selected=[ret for x,y,ret in test if ai_predict(w,x)>=.60]
+    equity=peak=1.; dd=0.
+    for ret in selected:
+        equity*=1+ret; peak=max(peak,equity); dd=max(dd,1-equity/peak)
+    return {"trained":now,"weights":w,"train_samples":len(train),"test_samples":len(test),"test_trades":len(selected),"test_wins":sum(r>0 for r in selected),"test_return":equity-1,"test_drawdown":dd,"test_accuracy":sum((ai_predict(w,x)>=.5)==bool(y) for x,y,_ in test)/len(test),"baseline_return":math.prod(1+r for _,_,r in test)-1,"last_candle":candles[-1][0]//1000,"score":ai_predict(w,ai_features(c,len(c)-1)),"source":"Binance BTC/EUR 5m","mode":"shadow","horizon_minutes":60}
+
+def ai_update(a, now):
+    old=a.get("ai") or {}
+    if now-old.get("attempted",0)<86400: return
+    try:
+        rows=get("https://data-api.binance.vision/api/v3/klines?symbol=BTCEUR&interval=5m&limit=1000")
+        a["ai"]={**ai_train(rows,now),"attempted":now}
+    except Exception as e:
+        a["ai"]={**old,"attempted":now,"error":str(e)[:120],"mode":"shadow"}
+
 def fresh():
     return {"initial":INITIAL,"cash":INITIAL,"btc":0.,"basis":0.,"realized":0.,"fees":0.,"history":[],"last_entry":0,"last_signal_end":0}
 
@@ -72,6 +115,15 @@ def execute(a, price, order, now, end, config=None):
         q=a["btc"]; p=price*(1-SLIP); gross=q*p; fee=gross*FEE; movement=gross-fee; profit=movement-a["basis"]
         a.update(cash=a["cash"]+movement,btc=0.,basis=0.,realized=a["realized"]+profit,last_signal_end=max(end,a.get("last_signal_end",0)))
     a["fees"]+=fee
+    if side=="buy":
+        a["learning_entry"]={"reason":reason,"coverage":a.get("coverage"),"flow":a.get("binance_buy_ratio"),"move1":a.get("move1")}
+    else:
+        entry=a.pop("learning_entry",None)
+        stats=a.setdefault("learning_results",{})
+        key=entry["reason"] if entry else "anterior"
+        group=stats.setdefault(key,{"closed":0,"wins":0,"net":0.,"gross_wins":0.,"gross_losses":0.})
+        group["closed"]+=1; group["wins"]+=int(profit>0); group["net"]+=profit
+        group["gross_wins"]+=max(0.,profit); group["gross_losses"]+=max(0.,-profit)
     a["history"].append({"t":now,"side":side,"reason":reason,"btc":q,"price":p,"fee":fee,"cash":movement,"profit":profit})
 
 def run():
@@ -143,6 +195,7 @@ def run():
     if signal=="buy_recovery": signal="buy"
     a["strategy"]="dynamic-demo-v1"
     a.update(updated=now,price=price,signal=signal,config_applied=config,status=("Bot pausado: no ejecuta compras ni ventas" if not config["enabled"] else "Operación virtual registrada" if order else "Sin operación"),errors=errors,equity=a["cash"]+a["btc"]*price if price is not None else a["cash"] if a["btc"]==0 else None)
+    ai_update(a,int(time.time()))
     FILE.write_text(json.dumps(a,allow_nan=False,ensure_ascii=False),encoding="utf-8")
 
 if __name__=="__main__":
