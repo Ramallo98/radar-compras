@@ -48,6 +48,13 @@ def tick():
             subprocess.run([sys.executable,str(scripts/name)],cwd=tmp,check=True,timeout=40)
         account=json.loads((root/"bot-demo.json").read_text())
         market=json.loads((root/"market-snapshot.json").read_text())
+        # Optional observation only; never block trade persistence on provider errors.
+        try:
+            if str(scripts) not in sys.path: sys.path.insert(0,str(scripts))
+            from stock_quotes import update as stock_update
+            stock_update(account,int(time.time()))
+        except Exception:
+            pass
         saved=persist(db.transaction(),old.get("version",0),account,market,minute,config)
     return jsonify(status="saved" if saved else "duplicate",minute=minute)
 
