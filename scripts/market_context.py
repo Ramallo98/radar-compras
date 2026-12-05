@@ -105,9 +105,29 @@ def liquidations():
         if not subscribed:raise ValueError("subscription unconfirmed")
         return {"usd":sum(events),"count":len(events),"seconds":round(time.monotonic()-start,1),"timestamp":int(time.time()),"source":"Bybit BTCUSDT sampled bankruptcy-price notional"}
     finally:ws.close()
+def event_tags(state,now):
+    import re
+    patterns={"conflict":r"\b(war|military|invasion|sanctions|ceasefire|missile)\b","rates":r"\b(interest rates?|rate cut|rate hike|federal funds|monetary policy)\b","inflation":r"\b(inflation|consumer prices|cpi)\b","energy":r"\b(uranium|nuclear|oil|gas supply|energy)\b","trade":r"\b(tariffs?|trade restrictions|export controls)\b"}
+    items={}
+    for source in ("news","macro","world"):
+        for n in (state.get(source) or {}).get("items",[]):
+            if not 0<=now-n["timestamp"]<=86400:continue
+            tags=[k for k,p in patterns.items() if re.search(p,n["title"],re.I)]
+            if tags:items[n["url"]]={**n,"tags":tags,"source":source}
+    return sorted(items.values(),key=lambda x:x["timestamp"],reverse=True)[:12]
+def world():
+    root=ET.fromstring(get("https://feeds.bbci.co.uk/news/world/rss.xml"))
+    items=[]
+    for x in root.findall(".//item")[:25]:
+        title=x.findtext("title") or "";link=x.findtext("link") or ""
+        if not title or not link.startswith(("https://www.bbc.com/","https://www.bbc.co.uk/")):continue
+        try:t=int(parsedate_to_datetime(x.findtext("pubDate")).timestamp())
+        except Exception:continue
+        items.append({"title":title[:240],"url":link[:500],"timestamp":t})
+    return {"items":items,"timestamp":int(time.time()),"source":"BBC World"}
 def update(old,now):
     state=dict(old or {}); attempts=dict(state.get("attempts",{})); errors=dict(state.get("errors",{}))
-    tasks={"fear":(fear,3600),"funding":(funding,300),"interest":(interest,300),"news":(news,900),"macro":(macro,3600),"transfers":(transfers,300),"etf":(etf,21600),"liquidations":(liquidations,300)}
+    tasks={"fear":(fear,3600),"funding":(funding,300),"interest":(interest,300),"news":(news,900),"macro":(macro,3600),"transfers":(transfers,300),"etf":(etf,21600),"liquidations":(liquidations,300),"world":(world,1800)}
     due={k:f for k,(f,interval) in tasks.items() if now-attempts.get(k,0)>=interval}
     if not due:return state
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
@@ -123,4 +143,5 @@ def update(old,now):
                 state[k]=value;errors.pop(k,None)
             except Exception:errors[k]="No disponible"
     state.update(attempts=attempts,errors=errors)
+    state["events"]=event_tags(state,now)
     return state
