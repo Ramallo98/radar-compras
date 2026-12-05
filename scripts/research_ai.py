@@ -62,10 +62,10 @@ def update(a,now):
     results=dict(old.get("models",{})); key=("5","60","1440")[int(old.get("next",0))%3]
     step,interval={"5":(5,"5m"),"60":(60,"1h"),"1440":(1440,"1d")}[key]
     try:
-        # Daily: up to 2000 closed days; hourly/5m: up to 1000 recent bars.
+        # Up to 2000 bars per horizon, two bounded requests.
         base="https://data-api.binance.vision/api/v3/klines?symbol=BTCEUR&interval="+interval+"&limit=1000"
         rows=get(base)
-        if key=="1440" and rows:
+        if rows:
             rows=get(base+"&endTime="+str(int(rows[0][0])-1))+rows
         results[key]=evaluate(rows,step,int(key),now)
         a["research"]={"models":results,"attempted":now,"next":int(old.get("next",0))+1,"mode":"shadow","source":"Binance BTC/EUR","cost":COST}
