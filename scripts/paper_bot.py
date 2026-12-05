@@ -45,7 +45,7 @@ def book_quote(btc, budget):
         raise ValueError("profundidad insuficiente")
     sell=average(bids,btc,False) if btc>0 else bid
     buy=average(asks,budget/(1+FEE),True) if btc<=0 else ask
-    return {"bid":bid,"ask":ask,"mid":(bid+ask)/2,"buy":buy,"sell":sell,"ts":ts}
+    return {"bid":bid,"ask":ask,"mid":(bid+ask)/2,"buy":buy,"sell":sell,"ts":ts,"bids":bids,"asks":asks}
 
 # Shadow research only: never authorizes or blocks orders.
 def ai_features(closes, i):
@@ -244,6 +244,12 @@ def run():
     if signal=="buy_recovery": signal="buy"
     a["strategy"]="dynamic-demo-v1"
     a.update(updated=now,price=price,signal=signal,config_applied=config,status=("Bot pausado: no ejecuta compras ni ventas" if not config["enabled"] else "Operación virtual registrada" if order else "Sin operación"),errors=errors,equity=a["cash"]+a["btc"]*price if price is not None else a["cash"] if a["btc"]==0 else None)
+    from strategy_lab import update as lab_update
+    try:
+        lab_update(a,quote,signal if a["entry_strategy"]!="recovery" else "buy_recovery",now,end,config)
+        a.pop("lab_error",None)
+    except Exception as e:
+        a["lab_error"]=str(e)[:120]
     from research_ai import update as research_update
     # Research must not delay persistence of an executed trade beyond worker timeout.
     if not order and time.time()-now<5: research_update(a,int(time.time()))
