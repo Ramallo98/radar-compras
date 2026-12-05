@@ -1,7 +1,7 @@
 """Historical research, separate from execution. Standard library only."""
 import math, time, statistics, json, urllib.request
 
-COST=.0038
+COST=.002
 MODELS=("trend","recovery","logistic")
 def get(url):
     with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"RadarResearch/1.0"}),timeout=7) as r:
@@ -58,8 +58,8 @@ def evaluate(rows,step,horizon,now):
 def update(a,now):
     old=a.get("research") or {}
     # Rotate one bounded download per day, independently of live trading.
-    if now-old.get("attempted",0)<86400: return
-    results=dict(old.get("models",{})); key=("5","60","1440")[int(old.get("next",0))%3]
+    if old.get("cost")==COST and now-old.get("attempted",0)<86400: return
+    results=dict(old.get("models",{})) if old.get("cost")==COST else {}; key=("5","60","1440")[int(old.get("next",0))%3]
     step,interval={"5":(5,"5m"),"60":(60,"1h"),"1440":(1440,"1d")}[key]
     try:
         # Up to 2000 bars per horizon, two bounded requests.
@@ -70,5 +70,5 @@ def update(a,now):
         results[key]=evaluate(rows,step,int(key),now)
         a["research"]={"models":results,"attempted":now,"next":int(old.get("next",0))+1,"mode":"shadow","source":"Binance BTC/EUR","cost":COST}
     except Exception as e:
-        a["research"]={**old,"attempted":now,"next":int(old.get("next",0))+1,"error":str(e)[:120],"mode":"shadow"}
+        a["research"]={**old,"attempted":now,"next":int(old.get("next",0))+1,"error":str(e)[:120],"mode":"shadow","cost":COST,"models":results}
 
