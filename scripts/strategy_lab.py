@@ -1,7 +1,7 @@
 """Independent paper portfolios. Never places real orders or changes main cash."""
 import math
 
-FEE=.0009
+FEE=0.
 SLIP=.0005
 INITIAL=10000.
 NAMES=("trend","recovery","staged","maker","hold")
@@ -41,7 +41,9 @@ def learn(samples):
     # Chronological holdout, never modifies live trading. Actual closed outcomes.
     rows=[]
     for s in samples:
-        e=s.get("entry") or {}; flow=e.get("flow"); move=e.get("move1"); cov=e.get("coverage")
+        e=s.get("entry") or {}
+        if e.get("fee_mode")!="zero-commission-demo":continue
+        flow=e.get("flow"); move=e.get("move1"); cov=e.get("coverage")
         if all(isinstance(v,(int,float)) and math.isfinite(v) for v in (flow,move,cov,s.get("profit"))):
             rows.append(([1.,(flow-.5)*4,max(-2,min(2,move*100)),cov/5],int(s["profit"]>0)))
     if len(rows)<40: return {"samples":len(rows),"status":"insufficient"}
@@ -100,5 +102,6 @@ def update(a,quote,signal,now,end,config):
                 if price: buy(p,price,amount,now)
         audit(p,quote)
     samples=a.get("learning_samples",[])
-    lab["error_model"]=learn(samples) if lab.get("learn_last")!=(samples[-1]["closed"] if samples else 0) else lab.get("error_model",{})
+    lab["error_model"]=learn(samples) if lab.get("learn_fee_mode")!="zero" or lab.get("learn_last")!=(samples[-1]["closed"] if samples else 0) else lab.get("error_model",{})
+    lab["learn_fee_mode"]="zero"
     lab["learn_last"]=samples[-1]["closed"] if samples else 0
