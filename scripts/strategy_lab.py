@@ -8,6 +8,7 @@ NAMES=("trend","recovery","staged","maker","hold")
 def new():
     return dict(cash=INITIAL,btc=0.,basis=0.,fees=0.,realized=0.,closed=0,wins=0,peak=INITIAL,drawdown=0.,recent=[],last=0,tranches=0)
 def average(levels,amount,cash=False):
+    if not math.isfinite(amount) or amount<=0: return None
     remaining=amount; total=qty=0.
     for p,q in levels:
         take=min(q,remaining/p if cash else remaining)
@@ -34,7 +35,7 @@ def audit(p,quote):
     p["equity"]=equity; p["peak"]=max(p["peak"],equity)
     p["drawdown"]=max(p["drawdown"],1-equity/p["peak"])
     recent=p["recent"]
-    p["degraded"]=len(recent)>=20 and (sum(recent[-20:])<0 or p["drawdown"]>.10)
+    p["degraded"]=p["drawdown"]>.10 or (len(recent)>=20 and sum(recent[-20:])<0)
     p["profit_factor"]=sum(max(x,0) for x in recent)/sum(max(-x,0) for x in recent) if any(x<0 for x in recent) else None
 def learn(samples):
     # Chronological holdout, never modifies live trading. Actual closed outcomes.
@@ -80,7 +81,7 @@ def update(a,quote,signal,now,end,config):
         elif name=="maker":
             pending=p.get("pending")
             if pending:
-                if not eligible or now-pending["time"]>180 or p.get("degraded"):
+                if not eligible or now-pending["time"]>180 or p.get("degraded") or pending["amount"]>amount:
                     p.pop("pending",None); p["cancelled"]=p.get("cancelled",0)+1
                 elif quote["ts"]>pending["time"] and quote["ask"]<pending["limit"] and sum(q for price,q in quote["asks"] if price<pending["limit"])>=pending["amount"]/pending["limit"]:
                     # Strict cross and visible depth; still a proxy, not queue/trade proof.
