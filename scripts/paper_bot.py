@@ -98,7 +98,8 @@ def risk_budget(a, config, now):
     equity=a["cash"]+a.get("basis",0)
     volatility=max(0.,a.get("volatility_1m") or 0.)
     risk_stop=max(config["stop"]/100,volatility*4,.005)
-    return max(0.,min(config["size"],a["cash"],equity*.05,equity*.001/risk_stop))
+    factor=.5 if (a.get("risk") or {}).get("loss_warning") else 1.
+    return factor*max(0.,min(config["size"],a["cash"],equity*.05,equity*.001/risk_stop))
 
 def risk_update(a, now, quote):
     day=now//86400
@@ -117,7 +118,8 @@ def risk_update(a, now, quote):
     r["cooldown_until"]=cooldown
     r["blocked"]=r["daily_realized"]<=-a["initial"]*.005
     r["capital_blocked"]=a["realized"]<=-a["initial"]*.02
-    r["entry_blocked"]=r["blocked"] or r["capital_blocked"] or now<cooldown
+    r["entry_blocked"]=False
+    r["loss_warning"]=r["blocked"] or r["capital_blocked"] or now<cooldown
     if a["btc"]>0 and quote:
         ret=a["btc"]*quote["sell"]*(1-SLIP)*(1-FEE)/a["basis"]-1
         r["peak_return"]=max(ret,r["peak_return"] if r.get("peak_return") is not None else ret)
@@ -135,7 +137,7 @@ def decision(a, price, signal, now, end, config=None):
         trailing=peak is not None and peak>=.008 and ret<=peak-max(.004,stop/2)
         reason="límite de pérdida" if ret<=-stop else "objetivo de beneficio" if ret>=target else "protección dinámica del beneficio" if trailing else "señal bajista confirmada" if signal=="sell" and now-a.get("last_entry",0)>=600 and a.get("bear_streak",0)>=2 else None
         return ("sell",reason) if reason else None
-    if (a.get("risk") or {}).get("entry_blocked") or (a.get("risk") or {}).get("blocked") or risk_budget(a,config,now)<1: return None
+    if risk_budget(a,config,now)<1: return None
     if signal in ("buy","buy_recovery") and end>a.get("last_signal_end",0) and now-a.get("last_entry",0)>=300 and a["cash"]>=1: return ("buy","recuperación tras caída" if signal=="buy_recovery" else "consenso de precio y flujo Binance")
     return None
 
@@ -258,9 +260,9 @@ def run():
     if gate.get("candidate") and not gate["allowed"]: reasons.append("IA Bitcoin: compra bloqueada por falta de evidencia o probabilidad insuficiente")
     if not config["enabled"]: reasons.append("Bot pausado")
     risk_update(a,now,quote if not order else None)
-    if a["risk"]["blocked"]: reasons.append("Límite diario de pérdidas: nuevas compras bloqueadas")
-    if a["risk"].get("capital_blocked"): reasons.append("Pérdida acumulada del 2 %: nuevas compras suspendidas hasta revisión de estrategia")
-    if now<a["risk"].get("cooldown_until",0): reasons.append("Tres pérdidas consecutivas o más: pausa de compras de seis horas")
+    if a["risk"]["blocked"]: reasons.append("Aviso: pérdida diaria superior al 0,5 %")
+    if a["risk"].get("capital_blocked"): reasons.append("Aviso: pérdida acumulada superior al 2 %")
+    if now<a["risk"].get("cooldown_until",0): reasons.append("Aviso: tres pérdidas consecutivas o más; exposición reducida")
     a["risk"]["next_size"]=effective["size"]
     if price is None: reasons.append("Sin libro BTC/EUR válido de Revolut X")
     if a["coverage"]<2: reasons.append("Menos de dos mercados sincronizados")
