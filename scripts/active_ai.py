@@ -49,3 +49,20 @@ def permit(model,prob):
     # A model can filter a rule-based entry, never create one or override exits.
     if prob is None or not model:return False
     return model.get("brier",1)<model.get("baseline_brier",0) and model.get("selected",0)>=10 and (model.get("precision") or 0)>model.get("test_positive",1) and prob>=.55
+
+def update_bitcoin(old,now):
+    state=dict(old or {})
+    if now-state.get("attempted",0)<21600:return state
+    state["attempted"]=now
+    try:
+        url="https://data-api.binance.vision/api/v3/klines?interval=5m&limit=1000&symbol=BTCEUR"
+        with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"RadarAI/1.0"}),timeout=4) as r:rows=json.load(r)
+        state["model"]=train(rows,now);state.pop("error",None)
+    except Exception as e:state["error"]=type(e).__name__
+    return state
+
+def bitcoin_gate(state,rows,end,now):
+    model=(state or {}).get("model")
+    prob=score(model,rows,end,now) if end and 0<=now-end<120 else None
+    allowed=permit(model,prob)
+    return {"score":prob,"allowed":allowed,"trained":model.get("trained") if model else None,"test":model.get("test") if model else None,"precision":model.get("precision") if model else None,"status":"entry_allowed" if allowed else "entry_blocked" if prob is not None else "waiting_model_or_data"}
