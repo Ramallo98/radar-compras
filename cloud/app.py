@@ -51,6 +51,8 @@ def tick():
         # Independent crypto observations; equities intentionally disconnected.
         try:
             if str(scripts) not in sys.path: sys.path.insert(0,str(scripts))
+            from active_ai import update_bitcoin
+            account["btc_model_state"]=update_bitcoin(account.get("btc_model_state"),int(time.time()))
             from altcoins import update as alt_update
             alt_update(account,int(time.time()))
             account.pop("alt_error",None)
