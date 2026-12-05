@@ -229,6 +229,15 @@ def run():
     except Exception:
         gate={"allowed":False,"score":None,"status":"waiting_model_or_data"}
     a["btc_ai"]=gate
+    from online_ai import update as online_update
+    try:
+        forecasts=online_update(a,quote,now)
+    except Exception:
+        forecasts={}
+    a["online_forecasts"]=forecasts
+    short=forecasts.get("3",{})
+    ready=short.get("evaluated",0)>=30 and (short.get("accuracy") or 0)>(short.get("baseline") or 1)
+    gate["online_ready"]=ready
     if order and order[0]=="buy":
         gate["candidate"]=True
         if not gate["allowed"]:
@@ -241,12 +250,13 @@ def run():
     # Explicit high-frequency DEMO exploration: one position, bounded size,
     # fresh executable book only. Keep real execution disabled.
     if config["enabled"] and quote and -2<=now-quote["ts"]<=30:
-        if a["btc"]>0 and not order and now-a.get("last_entry",0)>=180:
-            order=("sell","cierre de ensayo a 3 minutos")
+        if a["btc"]>0 and not order and ((ready and short["prob"]<.35 and now-a.get("last_entry",0)>=60) or now-a.get("last_entry",0)>=180):
+            order=("sell","salida anticipada IA" if ready and short["prob"]<.35 else "cierre de ensayo a 3 minutos")
         elif a["btc"]==0 and not order and a["coverage"]>=2 and 0<=now-end<120 and end>a.get("last_signal_end",0) and now-a.get("last_entry",0)>=180 and effective["size"]>=1 and (quote["ask"]-quote["bid"])/quote["mid"]<=.001:
             # Exploration is deliberately not represented as a validated AI recommendation.
-            order=("buy","ensayo exploratorio DEMO")
+            order=("buy","ensayo predictivo IA" if ready and short["prob"]>=.55 else "ensayo exploratorio DEMO")
             gate["exploration"]=True
+            gate["online_score"]=short.get("prob")
     a["practice_mode"]="active-demo"
     # Maker experiment uses a separate shadow order. No assumed fills in the main ledger.
     pending=a.get("maker_shadow")
@@ -260,7 +270,7 @@ def run():
         a["maker_shadow"]={"limit":quote["bid"],"time":now,"size":effective["size"]}
         shadow["placed"]+=1
     if order:
-        if order[0]=="buy" and order[1]=="ensayo exploratorio DEMO":
+        if order[0]=="buy" and order[1] in ("ensayo exploratorio DEMO","ensayo predictivo IA"):
             effective={**effective,"size":min(effective["size"],25.)}
         execute(a,executable,order,now,end,effective)
         a["history"][-1]["venue"]="Revolut X EEA"
