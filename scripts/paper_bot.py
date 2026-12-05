@@ -2,7 +2,7 @@
 import json, math, time, urllib.request
 from pathlib import Path
 
-FEE, SLIP = .001, .0005
+FEE, SLIP = .0009, .0005
 INITIAL, SIZE, STOP, TARGET = 10000., 100., .02, .04
 FILE = Path("bot-demo.json")
 # Experimental dynamic DEMO thresholds.
@@ -23,6 +23,29 @@ def recovery(rows, end, valid):
 def get(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent":"RadarMarket/1.0"}), timeout=12) as res:
         return json.load(res)
+
+def book_quote(btc, budget):
+    d=get("https://revx.revolut.com/api/2.0/public/order-book/BTC-EUR?limit=50&region=EEA")
+    meta=d["metadata"]; ts=float(meta["timestamp"])/1000
+    if meta["region"]!="EEA" or not -2<=time.time()-ts<=30: raise ValueError("libro antiguo o región incorrecta")
+    def levels(side, reverse):
+        rows=[(float(x["price"]),float(x["quantity"])) for x in d["data"][side]]
+        if not rows or any(not math.isfinite(p) or not math.isfinite(q) or p<=0 or q<=0 for p,q in rows): raise ValueError("libro inválido")
+        return sorted(rows,reverse=reverse)
+    bids,asks=levels("bids",True),levels("asks",False)
+    bid,ask=bids[0][0],asks[0][0]
+    if bid>ask: raise ValueError("libro cruzado")
+    def average(rows, amount, by_cash):
+        if amount<=0: return rows[0][0]
+        remaining=amount; total=qty=0.
+        for p,q in rows:
+            take=min(q,remaining/p if by_cash else remaining)
+            total+=take*p; qty+=take; remaining-=take*p if by_cash else take
+            if remaining<=1e-8: return total/qty
+        raise ValueError("profundidad insuficiente")
+    sell=average(bids,btc,False) if btc>0 else bid
+    buy=average(asks,budget/(1+FEE),True) if btc<=0 else ask
+    return {"bid":bid,"ask":ask,"mid":(bid+ask)/2,"buy":buy,"sell":sell,"ts":ts}
 
 def fresh():
     return {"initial":INITIAL,"cash":INITIAL,"btc":0.,"basis":0.,"realized":0.,"fees":0.,"history":[],"last_entry":0,"last_signal_end":0}
@@ -55,7 +78,7 @@ def run():
     a=json.loads(FILE.read_text()) if FILE.exists() else fresh()
     config=json.loads(Path("bot-config.json").read_text()) if Path("bot-config.json").exists() else {"enabled":True,"size":SIZE,"stop":STOP*100,"target":TARGET*100}
     now=int(time.time()); price=None; signal="wait"; end=0; errors=[]
-    # Execution reference: recent Coinbase BTC/EUR trade, not a fictional price.
+    # Signals from external venues; execution exclusively from Revolut X EEA book.
     try:
         snap=json.loads(Path("market-snapshot.json").read_text())
         rows=get("https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=65")
@@ -79,21 +102,32 @@ def run():
         a["coverage"]=len(valid); a["binance_buy_ratio"]=b/v; a["up"]=up; a["down"]=down; a["move1"]=c/o-1; a["signal_end"]=end
     except Exception as e:
         a["recovery"]=None; errors.append("Señal: "+str(e)[:100]); a["coverage"]=0; a["binance_buy_ratio"]=None; a["up"]=0; a["down"]=0; a["move1"]=None; a["signal_end"]=None
+    quote=None
     try:
-        d=get("https://api.exchange.coinbase.com/products/BTC-EUR/ticker")
-        from datetime import datetime
-        ts=datetime.fromisoformat(d["time"].replace("Z","+00:00")).timestamp()
-        p=float(d["price"])
-        if not (0<=time.time()-ts<=30 and math.isfinite(p) and p>0): raise ValueError("cotización antigua o inválida")
-        price=p
-    except Exception as e: errors.append("Precio EUR: "+str(e)[:100])
-    # Reject stale prices.
-    if price is not None and time.time()-ts>30: price=None; errors.append("Precio caducado durante la consulta")
-    now=int(time.time()); order=decision(a,price,signal,now,end,config) if price is not None else None
-    if order: execute(a,price,order,now,end,config)
+        quote=book_quote(a["btc"],min(config["size"],a["cash"]))
+        if time.time()-quote["ts"]>30: raise ValueError("libro caducado")
+        price=quote["mid"]
+    except Exception as e:
+        quote=None; price=None; errors.append("Revolut X: "+str(e)[:100])
+    a["execution_venue"]="Revolut X EEA"
+    a["execution_fee"]=FEE
+    a["execution_slippage"]=SLIP
+    a["bid"]=quote["bid"] if quote else None
+    a["ask"]=quote["ask"] if quote else None
+    a["liquidation_price"]=quote["sell"]*(1-SLIP) if quote else None
+    now=int(time.time())
+    executable=quote["sell"] if quote and a["btc"]>0 else quote["buy"] if quote else None
+    order=decision(a,executable,signal,now,end,config) if executable is not None else None
+    if order:
+        execute(a,executable,order,now,end,config)
+        a["history"][-1]["venue"]="Revolut X EEA"
+        a["history"][-1]["fee_rate"]=FEE
+        if a["btc"]>0:
+            # No liquidation depth for new quantity until next snapshot.
+            a["liquidation_price"]=None
     reasons=[]
     if not config["enabled"]: reasons.append("Bot pausado")
-    if price is None: reasons.append("Sin cotización EUR reciente")
+    if price is None: reasons.append("Sin libro BTC/EUR válido de Revolut X")
     if a["coverage"]<2: reasons.append("Menos de dos mercados sincronizados")
     if a["btc"]==0 and not order:
         if a.get("recovery") and (a["recovery"]["dip15"]<=-.01 or a["recovery"]["dip60"]<=-.02) and signal=="wait": reasons.append("Caída detectada: esperando recuperación confirmada")
