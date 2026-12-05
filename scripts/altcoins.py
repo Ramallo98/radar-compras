@@ -2,7 +2,7 @@
 import json, math, time, urllib.request, concurrent.futures
 ASSETS=("ETH","SOL","XRP")
 VENUES=("Binance","Kraken","Coinbase")
-COST=.0038
+COST=.002
 def fetch(asset,venue):
     pair=asset+"EUR"
     if venue=="Binance": url="https://data-api.binance.vision/api/v3/klines?interval=1m&limit=65&symbol="+pair
