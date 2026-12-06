@@ -330,6 +330,12 @@ def run():
         a.pop("lab_error",None)
     except Exception as e:
         a["lab_error"]=str(e)[:120]
+    try:
+        from return_lab import update as return_update
+        return_update(a,quote,now,config)
+        a.pop("return_lab_error",None)
+    except Exception as e:
+        a["return_lab_error"]=type(e).__name__
     from research_ai import update as research_update
     # Research must not delay persistence of an executed trade beyond worker timeout.
     if not order and time.time()-now<5: research_update(a,int(time.time()))
